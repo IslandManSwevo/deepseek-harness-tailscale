@@ -2,7 +2,7 @@
 
 **Run the [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (`dsh`) on one machine — drive it securely from your phone, tablet, and laptop over a private [Tailscale](https://tailscale.com) network.**
 
-*Zero-config launcher · WebSocket-safe reverse proxy · built-in file viewer · automatic updates · optional HTTPS*
+*One-command control · single supervisor · WebSocket-safe proxy · built-in file viewer · safe upgrades · HTTPS via Tailscale Serve*
 
 **Requires:** Windows (PowerShell + Windows Firewall) · Node.js ≥ 24 · Tailscale on the host and on every connecting device.
 
@@ -24,29 +24,36 @@ This project fixes all three, for real.
 
 | Component | What it does |
 |---|---|
-| **`start-harness.ps1`** | One command. Auto-detects Node.js, your `dsh` install, and your Tailscale identity, then starts the proxy (if the port is free) and dsh (if the port is free). Idempotent — no config files to edit. If the tailnet is still connecting at logon it keeps polling in the background and starts the proxy automatically once Tailscale is ready. |
-| **`web-proxy.js`** | Hardened Node reverse proxy: relays **WebSocket** upgrades (`/api/events.mux`, `/api/events.host`) faithfully so a refresh restores your history; normalizes `Host`/`Origin` so dsh's browser-trust fence passes; injects the `crypto.randomUUID` polyfill needed over plain HTTP. |
-| **`web-files.js` + `web-files-page.html`** | Built-in file browser/viewer/editor at `/__files` — click a produced file from your phone and it opens instead of 403-ing. |
-| **`check-updates.ps1`** | Notifies (or auto-updates, with a `~/.dsh` backup) when a newer `dsh` is available. |
-| **Optional HTTPS** | Via `tailscale serve` + a free Let's Encrypt cert. Tailscale-native — nothing exposed to the public internet. |
+| **`dsh-ctl`** | The one command you use: `start`, `stop`, `restart`, `status`, `verify`, `logs`, `upgrade`, `install`. Runs a single supervisor that owns dsh and the proxy, restarts a child only when it actually exits, and refuses to run twice (lock file), so dsh can no longer be double-started. |
+| **`web-proxy.js`** | Node reverse proxy in front of dsh: relays **WebSocket** upgrades faithfully, normalizes `Host`/`Origin` for dsh's trust fence, injects the `crypto.randomUUID` polyfill and the file-viewer hook. Under `dsh-ctl` it binds **127.0.0.1 only**; Tailscale Serve is the only way in. |
+| **`web-files.js` + `web-files-page.html`** | Built-in file browser/viewer/editor at `/__files`, so produced files open on your phone instead of 403-ing. |
+| **`dsh-upgrade.js`** | Safe upgrades: config-only backup (no `node_modules`, no junctions, last 2 kept), install, **re-sync the web profile's version pins**, restart, health check, automatic rollback. |
+| **HTTPS** | `tailscale serve` with a Let's Encrypt cert, re-asserted by the supervisor. Tailnet only; no firewall rule needed because nothing listens beyond loopback. |
 
 ## Quick start
 
-1. Install Tailscale on the host machine and sign in. Enable **HTTPS certificates** in the Tailscale admin console (DNS → HTTPS Certificates).
+1. Install Tailscale on the host, sign in, and enable **HTTPS certificates** in the admin console (DNS → HTTPS Certificates).
 2. Install the harness: `npm install -g @deepseek-ai/dsh` (Node.js ≥ 24).
-3. Copy this repo's files into a folder, e.g. `%USERPROFILE%\dsh\`.
-4. Restrict the proxy port to the tailnet (adjust `-LocalPort` if you change `DSH_PROXY_PORT`):
+3. Clone this repo, e.g. into `%USERPROFILE%\dsh\`.
+4. Once, from that folder:
    ```powershell
-   New-NetFirewallRule -DisplayName 'DeepSeek Harness (Tailscale only)' -Direction Inbound -Action Allow -Protocol TCP -LocalPort 3080 -RemoteAddress 100.64.0.0/10, fd7a:115c:a1e0::/48
+   .\dsh-ctl install
    ```
-5. Start it (idempotent — safe to run again):
-   ```powershell
-   powershell -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\dsh\start-harness.ps1"
-   ```
-6. Optional HTTPS: `tailscale serve --bg http://127.0.0.1:3080`
-7. From any Tailscale device: `https://<node-name>.<tailnet-name>.ts.net`
+   This removes the old launcher/watchdog autostart entries (if any), stops their processes, registers **one** logon task (`DSH Control`), and starts everything.
+5. On each phone/tablet, turn on **Use Tailscale DNS** in the Tailscale app (otherwise the `ts.net` name "cannot be reached"), then open the link from `.\dsh-ctl link` once to sign in. After that, `https://<node-name>.<tailnet-name>.ts.net` just works.
 
-**That's it.** The launcher derives the trusted-host list from your Tailscale identity automatically. For scheduled start-on-logon, stopping, every configuration option, and deep troubleshooting, see the **[full deployment guide](docs/DEPLOY.md)**.
+Day to day:
+
+```powershell
+.\dsh-ctl status            # what's running, restart counts, URL
+.\dsh-ctl link              # one-time sign-in link for a new phone/browser (changes on every dsh restart)
+.\dsh-ctl restart           # after changing plugins or settings
+.\dsh-ctl logs dsh -n 100   # dsh / proxy / supervisor logs (in .run\)
+.\dsh-ctl upgrade --check   # is a newer dsh out?
+.\dsh-ctl upgrade           # back up, install, sync pins, health check, roll back on failure
+```
+
+> The legacy `start-harness.ps1` / `watchdog.ps1` / `check-updates.ps1` scripts still work but are deprecated; `dsh-ctl install` disables their autostart. See the [deployment guide](docs/DEPLOY.md) for the legacy setup.
 
 ## The part nobody else gets right
 
@@ -54,12 +61,12 @@ Refresh → history-lost is **not a data problem — your data was never lost** 
 
 ## Security model
 
-- dsh stays **loopback-only**; the proxy owns the tailnet-facing port and is the only way in.
-- The Windows Firewall rule admits the proxy port **only from Tailscale CGNAT ranges** (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`) — nothing is exposed to the public internet.
+- dsh and the proxy both bind **loopback only** under `dsh-ctl`; `tailscale serve` (tailnet-only HTTPS) is the only way in, so no firewall rule is needed. Never use `tailscale funnel`, which would publish it to the internet.
+- (Legacy launcher: the proxy binds all interfaces and a Windows Firewall rule limits it to Tailscale CGNAT ranges.)
 - Every request passes a **browser-trust fence**: loopback or trusted Tailscale authorities only; cross-site and Origin/Host-mismatched requests are rejected.
 - The `/__files` viewer is **read/write only** (no code execution), path-contained to `DSH_FILES_ROOT`, with `..`, symlink-escape, and null-byte traversal rejected.
 
-> **Heads-up:** anything on your tailnet can reach the harness through the proxy. That's the point — but keep your tailnet to people you trust. dsh has no login; on a shared tailnet, restrict who can reach this node's `:3080`/`:443` with **Tailscale ACLs** rather than relying on tailnet membership alone.
+> **Heads-up:** anything on your tailnet can reach the harness through the proxy. That's the point — but keep your tailnet to people you trust. dsh 0.2.x asks each new browser to sign in once with the token link it prints (`dsh-ctl link`), and keeps a cookie after that. Treat that link as a password. On a shared tailnet, restrict who can reach this node's `:3080`/`:443` with **Tailscale ACLs** rather than relying on tailnet membership alone.
 
 ## Configuration
 

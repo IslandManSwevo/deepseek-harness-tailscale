@@ -17,7 +17,7 @@ const files = require('./web-files.js');
 // (100.x CGNAT and fd7a::/48 ULA) can reach the proxy. DSH_PROXY_PORT /
 // DSH_WEB_PORT are accepted as documented fallbacks alongside PROXY_PORT /
 // UPSTREAM_PORT (the launcher sets all four).
-const LISTEN_HOST = '::';
+const LISTEN_HOST = process.env.PROXY_BIND || '::';
 const LISTEN_PORT = parseInt(process.env.PROXY_PORT || process.env.DSH_PROXY_PORT || '3080', 10);
 const UPSTREAM_HOST = process.env.UPSTREAM_HOST || '127.0.0.1';
 const UPSTREAM_PORT = parseInt(process.env.UPSTREAM_PORT || process.env.DSH_WEB_PORT || '3081', 10);
@@ -109,6 +109,15 @@ const server = http.createServer((req, res) => {
       delete outHeaders['content-length'];
       delete outHeaders['connection'];
       outHeaders['content-type'] = upstreamRes.headers['content-type'] || 'text/html; charset=utf-8';
+      // dsh serves its HTML shell with NO Cache-Control (verified live: the
+      // auth 200 shell and every hashed asset come back without one). On a
+      // flaky tailnet path, mobile Safari caches that shell keyed to an old
+      // session token, and a later visit serves the stale copy -> "HTML loads
+      // then total silence" (no CSS/JS/API, black screen). Hashed asset
+      // filenames are already immutable so they can be cached freely; only the
+      // shell must never be reused. Force a refetch every load.
+      outHeaders['cache-control'] = 'no-store, no-cache, must-revalidate';
+      outHeaders['pragma'] = 'no-cache';
       res.writeHead(200, outHeaders);
       res.end(html);
     });

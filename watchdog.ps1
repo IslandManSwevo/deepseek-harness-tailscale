@@ -27,6 +27,8 @@ $dir        = $PSScriptRoot
 $launcher   = Join-Path $dir 'start-harness.ps1'
 $logFile    = Join-Path $dir 'watchdog.log'
 $taskName   = 'DeepSeek Harness Watchdog'
+$runValue   = 'DeepSeek Harness Watchdog'
+$runKey     = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $proxyPort  = if ($env:DSH_PROXY_PORT) { [int]$env:DSH_PROXY_PORT } else { 3080 }
 
 function Write-WatchdogLog([string]$message) {
@@ -71,28 +73,43 @@ if ($Install) {
     $taskTr = "powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$(Join-Path $dir 'watchdog.ps1')`""
     schtasks /Create /TN $taskName /TR $taskTr /SC ONLOGON /F | Out-Null
     if ($LASTEXITCODE -eq 0) {
+        Remove-ItemProperty -LiteralPath $runKey -Name $runValue -ErrorAction SilentlyContinue
         Write-Output "scheduled task '$taskName' installed (runs at logon)."
         Write-Output "to also start it now:  schtasks /Run /TN `"$taskName`""
     } else {
-        Write-Output "could not install scheduled task (schtasks exit $LASTEXITCODE). Run as admin:"
-        Write-Output "  $taskTr"
+        $powershell = Join-Path $PSHOME 'powershell.exe'
+        if (-not (Test-Path -LiteralPath $powershell)) {
+            $powershell = (Get-Command powershell.exe -ErrorAction Stop).Source
+        }
+        $runCommand = '"{0}" -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "{1}"' -f $powershell, (Join-Path $dir 'watchdog.ps1')
+        try {
+            New-Item -Path $runKey -Force | Out-Null
+            Set-ItemProperty -LiteralPath $runKey -Name $runValue -Value $runCommand -ErrorAction Stop
+            Write-Output "scheduled task install denied (schtasks exit $LASTEXITCODE); installed per-user logon startup instead."
+            Write-Output 'the watchdog will start the harness when this user signs in and restart it after process crashes.'
+        } catch {
+            throw "Could not install watchdog startup (scheduled task denied and Run-key fallback failed): $($_.Exception.Message)"
+        }
     }
     exit 0
 }
 
 if ($Uninstall) {
     schtasks /Delete /TN $taskName /F | Out-Null
-    if ($LASTEXITCODE -eq 0) {
-        Write-Output "scheduled task '$taskName' removed."
-    } else {
-        Write-Output "could not remove scheduled task (schtasks exit $LASTEXITCODE)."
-    }
+    $taskRemoved = $LASTEXITCODE -eq 0
+    Remove-ItemProperty -LiteralPath $runKey -Name $runValue -ErrorAction SilentlyContinue
+    Write-Output "scheduled task removed: $taskRemoved; per-user startup entry removed."
     exit 0
 }
 
 $interval = if ($env:DSH_WATCH_INTERVAL -match '^\d+$') { [int]$env:DSH_WATCH_INTERVAL } else { 120 }
 
 Write-WatchdogLog "watchdog started (interval=${interval}s, serve=$(if ($env:DSH_TAILSCALE_SERVE -eq '1') { 'on' } else { 'off' }))"
+if (-not $Once) {
+    # Let the existing one-shot logon task finish starting the services before
+    # the watchdog's first reconciliation cycle.
+    Start-Sleep -Seconds 20
+}
 do {
     try {
         Invoke-Cycle
