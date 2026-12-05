@@ -48,3 +48,9 @@ test('config backup skips node_modules and links (dangling junctions broke the o
   assert.ok(!fs.existsSync(path.join(dst, 'profiles', 'web', 'node_modules')));
   assert.ok(!fs.existsSync(path.join(dst, 'profiles', 'dangling')));
 });
+
+test('matches the real web profile pins (scoped cordis/schemastery)', () => {
+  const ov = { '@deepseek-ai/dsh-llm': '0.2.2-rc.5', '@deepseek-ai/dsh-typert-protocol': '0.2.2-rc.5', '@deepseek-ai/cordis': '4.1.0', '@deepseek-ai/schemastery': '3.19.0' };
+  const { overrides: out } = syncOverrides(ov, { version: '0.2.2', dependencies: { '@deepseek-ai/cordis': '^4.1.1' } }, '0.2.2-rc.5');
+  assert.deepStrictEqual(out, { '@deepseek-ai/dsh-llm': '0.2.2', '@deepseek-ai/dsh-typert-protocol': '0.2.2', '@deepseek-ai/cordis': '4.1.1', '@deepseek-ai/schemastery': '3.19.0' });
+});
