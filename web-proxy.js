@@ -109,6 +109,15 @@ const server = http.createServer((req, res) => {
       delete outHeaders['content-length'];
       delete outHeaders['connection'];
       outHeaders['content-type'] = upstreamRes.headers['content-type'] || 'text/html; charset=utf-8';
+      // dsh serves its HTML shell with NO Cache-Control (verified live: the
+      // auth 200 shell and every hashed asset come back without one). On a
+      // flaky tailnet path, mobile Safari caches that shell keyed to an old
+      // session token, and a later visit serves the stale copy -> "HTML loads
+      // then total silence" (no CSS/JS/API, black screen). Hashed asset
+      // filenames are already immutable so they can be cached freely; only the
+      // shell must never be reused. Force a refetch every load.
+      outHeaders['cache-control'] = 'no-store, no-cache, must-revalidate';
+      outHeaders['pragma'] = 'no-cache';
       res.writeHead(200, outHeaders);
       res.end(html);
     });

@@ -119,6 +119,16 @@ A scheduled task named `DeepSeek Harness` starts the harness at user logon:
 
 Note: this is a logon task, not a boot task — the harness starts when you sign in. To make it start before login you'd need a SYSTEM-level boot task (Tailscale Serve and the Node proxy would also need to be started, or made system-wide).
 
+The `DeepSeek Harness` task only launches once; it does not recover services that crash later. For automatic recovery, install the watchdog:
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\dsh\watchdog.ps1" -Install
+```
+The watchdog checks every 120 seconds and reruns the idempotent launcher if the proxy or dsh web process has stopped. It waits 20 seconds at logon so the existing one-shot task can finish starting the services. `-Install` registers a logon scheduled task; if Windows denies task creation, it falls back to the current user's `HKCU\...\Run` startup entry. The fallback needs no administrator access and starts the watchdog at the next sign-in. To start it immediately in the current session, run:
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "$env:USERPROFILE\dsh\watchdog.ps1"
+```
+Use `watchdog.ps1 -Once` for a single recovery check and `watchdog.ps1 -Uninstall` to remove the watchdog startup entry/task.
+
 **Tailscale race at logon:** the launcher polls Tailscale for its identity for `DSH_TS_WAIT_SECONDS` (default 60) and, if the tailnet still hasn't connected, starts dsh on loopback and arms a background retry (`DSH_TS_RETRY_SECONDS`, default 600) that re-runs the launcher the moment the identity appears — so the proxy comes up automatically a short while after sign-in even when the logon task fired before Tailscale finished connecting.
 
 ## Networking details
