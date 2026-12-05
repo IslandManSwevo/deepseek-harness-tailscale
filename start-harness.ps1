@@ -34,6 +34,23 @@
 #                      management (default: manage the rule when possible)
 #   DSH_TS_IPV6       - Tailscale ULA (fd7a::/48) address (default: from
 #                      `tailscale status`; used for IPv6 tailnet access)
+#   DSH_TS_MTU        - target MTU for the Tailscale interface (default 1200;
+#                       set 0 to disable). A separate full-tunnel VPN can
+#                       fragment relayed tailnet WebSockets; see the note below.
+#
+# NOTE - the VPN / exit-node trap:
+#   Running a full-tunnel VPN (e.g. a "change my location" WireGuard) on the
+#   same machine that serves dsh over Tailscale is a known failure mode. The
+#   VPN installs a 0.0.0.0/0 default route (effectively metric 0) that
+#   silently captures the PC's DERP-relay egress, hairpinning the phone's dsh
+#   WebSockets through the VPN and fragmenting them when its MTU (< physical)
+#   meets Tailscale's 1280. Symptom: the phone black-screens / "server stopped
+#   responding" while 127.0.0.1 works and `tailscale ping` still pongs.
+#   If the phone dies exactly when you enable a VPN: turn the VPN off, or run
+#   it as split-tunnel (exclude the tailnet from AllowedIPs), or accept the
+#   VPN and reach dsh via the direct tailnet IP (http://100.85.211.6:3080).
+#   The Tailscale exit-node role is NOT the cause - the phone's routing is
+#   chosen by the phone, not by this node's "offers exit node" flag.
 #
 # Switches:
 #   -Status   - report proxy/dsh/firewall/serve state and exit
@@ -79,7 +96,11 @@ function Test-PortOpen([int] $port) {
 
 function Get-PortOwnerProcess([int] $port) {
     try {
-        $conn = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue |
+        $conn = Get-NetTCPConnection -LocalPort $port -ErrorAction SilentlyContinue |
+            Where-Object {
+                $_.State -eq 'Listen' -or
+                ($_.RemotePort -eq 0 -and $_.RemoteAddress -in @('0.0.0.0', '::'))
+            } |
             Select-Object -First 1
         if (-not $conn) { return $null }
         return Get-CimInstance Win32_Process -Filter "ProcessId = $($conn.OwningProcess)" -ErrorAction SilentlyContinue
@@ -423,6 +444,31 @@ if (-not $tsHost -or -not $tsIp) {
 $tsReady = [bool]($tsHost -and $tsIp)
 if (-not $tsReady) {
     Write-Warning 'Tailscale identity not resolved after waiting - starting dsh loopback only (no tailnet proxy). Set DSH_TS_HOST/DSH_TS_IP or retry later.'
+}
+
+# Re-assert the Tailscale interface MTU. A separate full-tunnel VPN (WireGuard)
+# that owns the default route can fragment the relayed tailnet WebSockets if its
+# MTU (typically 1420) is smaller than the physical NIC while Tailscale is 1280.
+# We observed the exact symptom: dsh on the phone black-screens / "server stopped
+# responding" because relaying through the tunnel fragments the WS frames. Lower
+# the Tailscale iface MTU below the tunnel so the relayed frames pass intact.
+# Guarded by DSH_TS_MTU (default 1200; set to 0 to disable this behavior).
+if ($tsReady) {
+    $m = 1200
+    if ($env:DSH_TS_MTU -match '^\d+$') { $m = [int]$env:DSH_TS_MTU }
+    if ($m -gt 0) {
+        try {
+            $if = Get-NetIPInterface -InterfaceAlias 'Tailscale' -AddressFamily IPv4 -ErrorAction Stop
+            if ($if -and $if.NlMtu -ne $m) {
+                Set-NetIPInterface -InterfaceAlias 'Tailscale' -AddressFamily IPv4 -NlMtu $m -ErrorAction Stop
+                Write-Output "tailscale mtu       : set to $m (was $($if.NlMtu))"
+            } else {
+                Write-Output "tailscale mtu       : $($if.NlMtu) (ok)"
+            }
+        } catch {
+            Write-Warning "tailscale mtu       : could not set (requires elevation for NIC changes): $($_.Exception.Message)"
+        }
+    }
 }
 
 # Command-mode switches: status/stop/restart. Stop uses port ownership and PID
