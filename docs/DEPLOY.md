@@ -173,7 +173,7 @@ Security model (same spirit as dsh's own browser-trust fence):
       trustedHosts: !!js "ctx.webStartup.trustedHosts"
       cookieMaxAgeDays: 3650
   ```
-  After a dsh upgrade, also update the profile's third-party plugins (`dsh plugin --profile web ...`) and drop any `pnpm.overrides` that pin `@deepseek-ai/*` packages to the old version.
+  After a dsh upgrade, also update the profile's third-party plugins (`dsh plugin --profile web ...`) and bump any `pnpm.overrides` that pin `@deepseek-ai/*` packages to the new dsh version. Older plugins that list `@deepseek-ai/dsh-llm` (or `cordis`, `schemastery`, `dsh-typert-protocol`) as a normal dependency otherwise install a stale copy into the profile's `node_modules`. That copy shadows dsh's own, and boot fails with "1 required plugin did not activate". Plugins that dsh 0.2.x refuses (for example, ones that need `dsh-tools <0.2.0`) can be removed from `dsh.profile.bundles` while staying in `dependencies`.
 - **Proxy dies with `read ECONNRESET` in `proxy.err.log`**: an unhandled socket error in the WebSocket tunnel (typically a phone dropping the connection mid-stream). `web-proxy.js` now tears down the socket pair instead of crashing; deploy the latest copy and re-run the launcher.
 
 ## Change log
