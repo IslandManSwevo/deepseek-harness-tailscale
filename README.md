@@ -40,12 +40,13 @@ This project fixes all three, for real.
    .\dsh-ctl install
    ```
    This removes the old launcher/watchdog autostart entries (if any), stops their processes, registers **one** logon task (`DSH Control`), and starts everything.
-5. From any Tailscale device: `https://<node-name>.<tailnet-name>.ts.net` (`.\dsh-ctl status` prints it).
+5. On each phone/tablet, turn on **Use Tailscale DNS** in the Tailscale app (otherwise the `ts.net` name "cannot be reached"), then open the link from `.\dsh-ctl link` once to sign in. After that, `https://<node-name>.<tailnet-name>.ts.net` just works.
 
 Day to day:
 
 ```powershell
 .\dsh-ctl status            # what's running, restart counts, URL
+.\dsh-ctl link              # one-time sign-in link for a new phone/browser (changes on every dsh restart)
 .\dsh-ctl restart           # after changing plugins or settings
 .\dsh-ctl logs dsh -n 100   # dsh / proxy / supervisor logs (in .run\)
 .\dsh-ctl upgrade --check   # is a newer dsh out?
@@ -65,7 +66,7 @@ Refresh → history-lost is **not a data problem — your data was never lost** 
 - Every request passes a **browser-trust fence**: loopback or trusted Tailscale authorities only; cross-site and Origin/Host-mismatched requests are rejected.
 - The `/__files` viewer is **read/write only** (no code execution), path-contained to `DSH_FILES_ROOT`, with `..`, symlink-escape, and null-byte traversal rejected.
 
-> **Heads-up:** anything on your tailnet can reach the harness through the proxy. That's the point — but keep your tailnet to people you trust. dsh has no login; on a shared tailnet, restrict who can reach this node's `:3080`/`:443` with **Tailscale ACLs** rather than relying on tailnet membership alone.
+> **Heads-up:** anything on your tailnet can reach the harness through the proxy. That's the point — but keep your tailnet to people you trust. dsh 0.2.x asks each new browser to sign in once with the token link it prints (`dsh-ctl link`), and keeps a cookie after that. Treat that link as a password. On a shared tailnet, restrict who can reach this node's `:3080`/`:443` with **Tailscale ACLs** rather than relying on tailnet membership alone.
 
 ## Configuration
 

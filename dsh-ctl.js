@@ -5,6 +5,7 @@
 //   node dsh-ctl.js stop       stop supervisor, dsh and proxy
 //   node dsh-ctl.js restart    stop then start
 //   node dsh-ctl.js status     what is running (add --json for machine output)
+//   node dsh-ctl.js link       print the one-time sign-in link for a new phone/browser
 //   node dsh-ctl.js verify     WebSocket handshake check through the proxy
 //   node dsh-ctl.js logs [dsh|proxy|supervisor] [-n 50]
 //   node dsh-ctl.js install    migrate from the old launcher/watchdog and register ONE logon task
@@ -128,6 +129,26 @@ async function cmdStatus(json) {
   return sup && info.dsh.portOpen && info.proxy.portOpen ? 0 : 1;
 }
 
+// dsh 0.2.x prints a one-time launch URL (?token=...) that signs a browser
+// in. It changes on every dsh restart. Show it with the tailnet HTTPS host so
+// it can be opened on a phone.
+function phoneLink() {
+  let text = '';
+  try { text = fs.readFileSync(path.join(runDir, 'dsh.log'), 'utf8'); } catch { return null; }
+  const all = text.match(/https?:\/\/[^\s'"]+[?&]token=[A-Za-z0-9_\-]+/g);
+  if (!all) return null;
+  const u = new URL(all[all.length - 1]);
+  const ts = detect.tailscaleIdentity();
+  if (ts) { u.protocol = 'https:'; u.host = ts.host; }
+  return u.toString();
+}
+
+function cmdLink() {
+  const l = phoneLink();
+  console.log(l || 'no sign-in link in .run/dsh.log yet (is dsh running under dsh-ctl?)');
+  return l ? 0 : 1;
+}
+
 function cmdVerify() {
   // Simulate the phone: Origin is the tailnet HTTPS name Tailscale Serve uses,
   // so this fails if dsh lacks that --trusted-host.
@@ -187,13 +208,14 @@ if (require.main === module) (async () => {
     case 'status': process.exit(await cmdStatus(rest.includes('--json'))); break;
     case 'verify': process.exit(cmdVerify()); break;
     case 'logs': process.exit(cmdLogs(rest)); break;
+    case 'link': process.exit(cmdLink()); break;
     case 'install': process.exit(await cmdInstall()); break;
     case 'uninstall': process.exit(cmdUninstall()); break;
     case 'upgrade': process.exit(spawnSync(process.execPath, [path.join(dir, 'dsh-upgrade.js'), ...rest], { stdio: 'inherit' }).status || 0); break;
     default:
-      console.log('usage: node dsh-ctl.js <start|stop|restart|status|verify|logs|install|uninstall|upgrade>');
+      console.log('usage: node dsh-ctl.js <start|stop|restart|status|link|verify|logs|install|uninstall|upgrade>');
       process.exit(cmd ? 1 : 0);
   }
 })();
 
-module.exports = { buildSpecs };
+module.exports = { buildSpecs, phoneLink };
