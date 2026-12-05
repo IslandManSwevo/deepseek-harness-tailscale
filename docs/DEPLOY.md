@@ -90,7 +90,7 @@ Everything is optional — the launcher auto-detects the common values and every
 | `DSH_PROXY_PORT` | `3080` | tailnet-facing proxy port |
 | `DSH_WEB_PORT` | `3081` | loopback dsh web port |
 | `DSH_UPDATE_TRACK` | `next` | npm dist-tag checked for updates (`next` = newest; `latest` = stable) |
-| `DSH_AUTO_UPDATE` | unset (`0`) | set `1` to auto-install newer dsh on startup (backs up `~/.dsh` first) |
+| `DSH_AUTO_UPDATE` | unset (`0`) | set `1` to auto-install newer dsh on startup (backs up `~/.dsh` first, without `node_modules`, and skips the install if the backup fails) |
 | `DSH_FILES_ROOT` | host account home directory | semicolon-separated roots the `/__files` viewer may read/write |
 
 The launcher derives the full trusted-host list from `DSH_TS_HOST`/`DSH_TS_IP` × `DSH_PROXY_PORT` (both the `host:port` and bare `host` spellings), starts the proxy with `PROXY_PORT`/`UPSTREAM_PORT` set, and passes `--trusted-host` for each. Set variables persistently with `setx` or in the scheduled task action if you customize them.
@@ -164,10 +164,21 @@ Security model (same spirit as dsh's own browser-trust fence):
   ```
   Note: persistence itself is built into dsh — workspaces/sessions live on disk under `~/.dsh\` and survive restarts; the UI only appeared empty because the client never connected.
 - **Phone shows a clean UI with no history, but the PC works fine**: dsh is running without its `--trusted-host` list — it started on loopback before Tailscale was ready, and the background retry only brought up the proxy (which forwards tailnet requests that dsh then rejects with `403`). The launcher now detects a running dsh without `--trusted-host` and restarts it with the trusted hosts on its next run. Re-run `start-harness.ps1`, then confirm with `start-harness.ps1 -Verify`; the dsh process command line must contain `--trusted-host <node-name>.<tailnet-name>.ts.net`.
+- **`update-check.log` repeats `update check failed: Could not find a part of the path '...\.dsh\profiles\node_modules\...'`**: the old backup step used `Copy-Item -Recurse`, which aborts on a dangling link in a profile's `node_modules` junction farm, so the install never ran and each attempt left a partial `~\.dsh-backup-*` folder. `check-updates.ps1` now backs up with `robocopy /XJ` and skips `node_modules`. The partial backup folders from failed runs can be deleted by hand.
+- **Phone shows a clean UI after upgrading dsh to 0.2.1 or later, and `dsh-web.err.log` says the `connection` row is pending**: 0.2.1 removed the `webRuntime` service. A `cordis.patch.yml` override of the `connection` row (for example to set `cookieMaxAgeDays`) that reads `ctx.webRuntime.trustedHosts` must be rewritten for `webStartup`. A patch replaces the row's whole config, so restate `trustedHosts`:
+  ```yaml
+  - id: connection
+    inject: [webStartup]
+    config:
+      trustedHosts: !!js "ctx.webStartup.trustedHosts"
+      cookieMaxAgeDays: 3650
+  ```
+  After a dsh upgrade, also update the profile's third-party plugins (`dsh plugin --profile web ...`) and drop any `pnpm.overrides` that pin `@deepseek-ai/*` packages to the old version.
 - **Proxy dies with `read ECONNRESET` in `proxy.err.log`**: an unhandled socket error in the WebSocket tunnel (typically a phone dropping the connection mid-stream). `web-proxy.js` now tears down the socket pair instead of crashing; deploy the latest copy and re-run the launcher.
 
 ## Change log
 
+- **2026-12-05 — Auto-update repair and 0.2.x upgrade notes**: `check-updates.ps1` backs up `~/.dsh` with `robocopy /XJ` (skipping `node_modules`) instead of `Copy-Item`, skips the install when the backup fails, and installs with `--prefix` derived from the dsh that the launcher actually runs. Added troubleshooting for the 0.2.1 `webRuntime` to `webStartup` change.
 - **2026-08-24 — Trusted-host self-heal + proxy crash fix + `-Verify`**: (1) `start-harness.ps1` now restarts dsh with its `--trusted-host` list when it finds dsh running loopback-only (started before Tailscale was ready) — this was the root cause of the phone showing a clean UI with no history while the PC worked. (2) `web-proxy.js` now handles `error`/`close` on both sides of an established WebSocket tunnel, so a phone dropping mid-stream tears down the pair instead of crashing the proxy with an unhandled `ECONNRESET`. (3) Added `start-harness.ps1 -Verify` (via `verify.js`): a one-shot health check asserting ownership, the trusted-host list, and `101` on both WebSocket handshakes with the tailnet `Origin`. A regression test for abrupt-disconnect resilience was added to `test/proxy.test.js`.
 - **2026-08-24 — Tailscale startup retry**: `start-harness.ps1` now polls Tailscale for its identity (`DSH_TS_WAIT_SECONDS`, default 60) and, when the tailnet is still connecting at logon, arms a background retry (`DSH_TS_RETRY_SECONDS`, default 600) that starts the proxy automatically once the identity appears — fixing the case where a reboot left the tailnet URL down until a manual re-run. See [Auto-start on boot](#auto-start-on-boot).
 - **2026-08-20 — Web file viewer/editor for remote devices**: added `web-files.js` + `web-files-page.html`, served by the proxy at `/__files`. Remote `host.openPath` (loopback-only in dsh, 403s from the phone) is intercepted so file chips open the viewer instead; a floating **Files** button links to it. Browse, view, edit (Save), and download within `DSH_FILES_ROOT` (default `~`), behind the same loopback/trusted-host fence as dsh. See [Web file viewer](#web-file-viewer).

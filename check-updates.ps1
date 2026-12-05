@@ -26,9 +26,8 @@ function Write-UpdateLog([string]$message) {
     Add-Content -LiteralPath $logFile -Value $line
 }
 
-function Resolve-InstalledVersion {
-    # Find the dsh bin.js the same way start-harness.ps1 does, then read the
-    # version from its sibling package.json.
+function Resolve-DshBin {
+    # Find the dsh bin.js the same way start-harness.ps1 does.
     $bin = $env:DSH_DSH_BIN
 
     if (-not $bin) {
@@ -53,6 +52,12 @@ function Resolve-InstalledVersion {
     }
 
     if (-not $bin -or -not (Test-Path -LiteralPath $bin)) { return $null }
+    return $bin
+}
+
+function Resolve-InstalledVersion([string]$bin) {
+    # Read the version from bin.js's sibling package.json.
+    if (-not $bin) { return $null }
     $pkg = Join-Path (Split-Path (Split-Path $bin)) 'package.json'
     if (-not (Test-Path -LiteralPath $pkg)) { return $null }
     return (Get-Content -LiteralPath $pkg -Raw | ConvertFrom-Json).version
@@ -79,6 +84,38 @@ function ConvertTo-DshVersion([string]$version) {
     }
 }
 
+function Backup-DshHome([string]$dshHome, [string]$backup) {
+    # Copy ~/.dsh without node_modules and without following junctions or
+    # symlinks. The profile node_modules trees are pnpm-style junction farms:
+    # they are regenerated on install, are large, and can hold dangling links
+    # (e.g. a package dropped by a later dsh release). Copy-Item -Recurse
+    # aborts on the first dangling link, which left auto-update failing on
+    # every start and littered ~ with partial .dsh-backup-* folders.
+    # robocopy exit codes 0-7 are success; 8+ means something was not copied.
+    & robocopy $dshHome $backup /E /XJ /XD node_modules /R:0 /W:0 /NFL /NDL /NJH /NJS /NP | Out-Null
+    $code = $LASTEXITCODE
+    if ($code -ge 8) {
+        if (Test-Path -LiteralPath $backup) { Remove-Item -Recurse -Force -LiteralPath $backup -ErrorAction SilentlyContinue }
+        return $false
+    }
+    return $true
+}
+
+function Resolve-InstallPrefix([string]$bin) {
+    # <prefix>\node_modules\@deepseek-ai\dsh\lib\bin.js -> <prefix>. Installing
+    # with this prefix makes the update land where start-harness.ps1 loads dsh
+    # from; a plain `npm install -g` uses the PATH npm's global root, which can
+    # be a different copy (e.g. AppData\Roaming\npm vs a scoop Node).
+    $prefix = $bin
+    for ($i = 0; $i -lt 5; $i++) {
+        $parent = [System.IO.Path]::GetDirectoryName($prefix)
+        if (-not $parent -or $parent -eq $prefix) { return $null }
+        $prefix = $parent
+    }
+    if (Test-Path -LiteralPath (Join-Path $prefix 'node_modules')) { return $prefix }
+    return $null
+}
+
 function Compare-DshVersion([string]$a, [string]$b) {
     # Returns 1 if a > b, -1 if a < b, 0 if equal.
     $pa = ConvertTo-DshVersion $a
@@ -92,7 +129,8 @@ function Compare-DshVersion([string]$a, [string]$b) {
 }
 
 try {
-    $installed = Resolve-InstalledVersion
+    $bin = Resolve-DshBin
+    $installed = Resolve-InstalledVersion $bin
     if (-not $installed) { Write-UpdateLog 'could not resolve installed dsh version'; exit 0 }
 
     $doc = Invoke-RestMethod -Uri $registry -TimeoutSec 15
@@ -119,12 +157,22 @@ try {
         if (Test-Path -LiteralPath $dshHome) {
             $stamp  = Get-Date -Format 'yyyyMMdd-HHmmss'
             $backup = Join-Path $env:USERPROFILE ".dsh-backup-$installed-$stamp"
-            Copy-Item -Recurse -Force $dshHome $backup
-            Write-UpdateLog "backed up $dshHome -> $backup"
+            if (-not (Backup-DshHome $dshHome $backup)) {
+                Write-UpdateLog "backup of $dshHome FAILED (robocopy exit $LASTEXITCODE); not updating"
+                exit 0
+            }
+            Write-UpdateLog "backed up $dshHome -> $backup (node_modules excluded)"
         }
-        npm install -g "@deepseek-ai/dsh@$available" 2>&1 | Out-Null
+        $prefix = Resolve-InstallPrefix $bin
+        if ($prefix) {
+            Write-UpdateLog "installing with pinned prefix: $prefix"
+            npm install -g --prefix "$prefix" "@deepseek-ai/dsh@$available" 2>&1 | Out-Null
+        } else {
+            Write-UpdateLog 'install prefix not found from dsh bin; using the global npm root'
+            npm install -g "@deepseek-ai/dsh@$available" 2>&1 | Out-Null
+        }
         if ($LASTEXITCODE -eq 0) {
-            Write-UpdateLog "auto-updated to @deepseek-ai/dsh@$available"
+            Write-UpdateLog "auto-updated to @deepseek-ai/dsh@$available; restart dsh and update profile plugins (dsh plugin --profile web ...)"
         } else {
             Write-UpdateLog "auto-update FAILED (npm exit $LASTEXITCODE)"
         }
