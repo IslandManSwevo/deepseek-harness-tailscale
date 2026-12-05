@@ -4,3 +4,4 @@
 
 # PID files (written by the launcher / watchdog)
 *.pid
+.run/
