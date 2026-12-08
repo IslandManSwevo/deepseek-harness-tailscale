@@ -46,7 +46,7 @@ Day to day:
 
 ```powershell
 .\dsh-ctl status            # what's running, restart counts, URL
-.\dsh-ctl link              # one-time sign-in link for a new phone/browser (changes on every dsh restart)
+.\dsh-ctl link              # sign-in links: ts.net for phones, 127.0.0.1 for this PC (token changes on every dsh restart)
 .\dsh-ctl restart           # after changing plugins or settings
 .\dsh-ctl logs dsh -n 100   # dsh / proxy / supervisor logs (in .run\)
 .\dsh-ctl upgrade --check   # is a newer dsh out?
