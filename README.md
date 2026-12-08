@@ -26,6 +26,7 @@ This project fixes all three, for real.
 |---|---|
 | **`dsh-ctl`** | The one command you use: `start`, `stop`, `restart`, `status`, `verify`, `logs`, `upgrade`, `install`. Runs a single supervisor that owns dsh and the proxy, restarts a child only when it actually exits, and refuses to run twice (lock file), so dsh can no longer be double-started. |
 | **`web-proxy.js`** | Node reverse proxy in front of dsh: relays **WebSocket** upgrades faithfully, normalizes `Host`/`Origin` for dsh's trust fence, injects the `crypto.randomUUID` polyfill and the file-viewer hook. Under `dsh-ctl` it binds **127.0.0.1 only**; Tailscale Serve is the only way in. |
+| **`lib/status.js`** | Phone status page at `/__status`: is dsh up, restart it, and a fresh sign-in link with a QR code for another device. Only a browser that is already signed in to dsh sees the link; when dsh is not answering, the page offers only a restart. |
 | **`web-files.js` + `web-files-page.html`** | Built-in file browser/viewer/editor at `/__files`, so produced files open on your phone instead of 403-ing. |
 | **`dsh-upgrade.js`** | Safe upgrades: config-only backup (no `node_modules`, no junctions, last 2 kept), install, **re-sync the web profile's version pins**, restart, health check, automatic rollback. |
 | **HTTPS** | `tailscale serve` with a Let's Encrypt cert, re-asserted by the supervisor. Tailnet only; no firewall rule needed because nothing listens beyond loopback. |
@@ -47,6 +48,7 @@ Day to day:
 ```powershell
 .\dsh-ctl status            # what's running, restart counts, URL
 .\dsh-ctl link              # sign-in links: ts.net for phones, 127.0.0.1 for this PC (token changes on every dsh restart)
+.\dsh-ctl link --qr         # same, plus a QR code of the phone link to scan
 .\dsh-ctl restart           # after changing plugins or settings
 .\dsh-ctl logs dsh -n 100   # dsh / proxy / supervisor logs (in .run\)
 .\dsh-ctl upgrade --check   # is a newer dsh out?
