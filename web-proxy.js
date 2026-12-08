@@ -12,6 +12,8 @@
 
 const http = require('http');
 const files = require('./web-files.js');
+const status = require('./lib/status.js');
+const path = require('path');
 
 // Bind the unspecified dual-stack address so both Tailscale address families
 // (100.x CGNAT and fd7a::/48 ULA) can reach the proxy. DSH_PROXY_PORT /
@@ -21,6 +23,7 @@ const LISTEN_HOST = process.env.PROXY_BIND || '::';
 const LISTEN_PORT = parseInt(process.env.PROXY_PORT || process.env.DSH_PROXY_PORT || '3080', 10);
 const UPSTREAM_HOST = process.env.UPSTREAM_HOST || '127.0.0.1';
 const UPSTREAM_PORT = parseInt(process.env.UPSTREAM_PORT || process.env.DSH_WEB_PORT || '3081', 10);
+const RUN_DIR = process.env.DSH_RUN_DIR || path.join(__dirname, '.run');
 
 const POLYFILL = `<script>
 (function () {
@@ -57,6 +60,15 @@ const server = http.createServer((req, res) => {
   // Serve the web file browser/viewer locally (never forwarded to dsh).
   if (req.url.startsWith('/__files')) {
     files.handle(req, res);
+    return;
+  }
+
+  // Phone status page: is dsh up, restart it, fresh sign-in link (lib/status.js).
+  if (req.url === '/__status' || req.url.startsWith('/__status/') || req.url.startsWith('/__status?')) {
+    status.handle(req, res, { upstream: { host: UPSTREAM_HOST, port: UPSTREAM_PORT }, runDir: RUN_DIR }).catch((err) => {
+      if (!res.headersSent) res.writeHead(500, { 'content-type': 'text/plain' });
+      res.end('status page error: ' + err.message);
+    });
     return;
   }
 

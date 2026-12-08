@@ -5,7 +5,7 @@
 //   node dsh-ctl.js stop       stop supervisor, dsh and proxy
 //   node dsh-ctl.js restart    stop then start
 //   node dsh-ctl.js status     what is running (add --json for machine output)
-//   node dsh-ctl.js link       print the one-time sign-in link for a new phone/browser
+//   node dsh-ctl.js link [--qr] sign-in links (phone + this PC); --qr draws the phone one as a QR code
 //   node dsh-ctl.js verify     WebSocket handshake check through the proxy
 //   node dsh-ctl.js logs [dsh|proxy|supervisor] [-n 50]
 //   node dsh-ctl.js install    migrate from the old launcher/watchdog and register ONE logon task
@@ -27,6 +27,7 @@ const { spawn, spawnSync, execFileSync } = require('child_process');
 const { Supervisor, requestStop, pidAlive, readPid } = require('./lib/supervisor.js');
 const detect = require('./lib/detect.js');
 const host = require('./lib/host.js');
+const signin = require('./lib/signin.js');
 
 const dir = __dirname;
 const runDir = path.join(dir, '.run');
@@ -51,6 +52,7 @@ function buildSpecs(ctx) {
     PROXY_PORT: String(proxyPort), DSH_PROXY_PORT: String(proxyPort),
     UPSTREAM_PORT: String(webPort), DSH_WEB_PORT: String(webPort),
     PROXY_BIND: '127.0.0.1',
+    DSH_RUN_DIR: runDir,
   };
   if (ts) { common.DSH_TS_HOST = ts.host; if (ts.ips[0]) common.DSH_TS_IP = ts.ips[0]; if (ts.ips[1]) common.DSH_TS_IPV6 = ts.ips[1]; }
   return [
@@ -129,30 +131,20 @@ async function cmdStatus(json) {
   return sup && info.dsh.portOpen && info.proxy.portOpen ? 0 : 1;
 }
 
-// dsh 0.2.x prints a one-time launch URL (?token=...) that signs a browser
-// in. It changes on every dsh restart. Show it twice: with the tailnet HTTPS
-// host for phones, and on loopback for this PC (its own browser may not
-// resolve the ts.net name when Tailscale DNS is off here).
-function signInLinks() {
-  let text = '';
-  try { text = fs.readFileSync(path.join(runDir, 'dsh.log'), 'utf8'); } catch { return null; }
-  const all = text.match(/https?:\/\/[^\s'"]+[?&]token=[A-Za-z0-9_\-]+/g);
-  if (!all) return null;
-  const last = all[all.length - 1];
-  const local = new URL(last);
-  local.protocol = 'http:'; local.host = '127.0.0.1:' + proxyPort;
+// Sign-in links: the ts.net one for phones and a 127.0.0.1 one for this PC,
+// whose own browser may not resolve the ts.net name (Tailscale DNS off here).
+// --qr also draws the phone link as a QR code to scan.
+function cmdLink(args) {
   const ts = detect.tailscaleIdentity();
-  let phone = null;
-  if (ts) { const u = new URL(last); u.protocol = 'https:'; u.host = ts.host; phone = u.toString(); }
-  return { phone, local: local.toString() };
-}
-
-function cmdLink() {
-  const l = signInLinks();
+  const l = signin.signInLinks(runDir, ts && ts.host, proxyPort);
   if (!l) { console.log('no sign-in link in .run/dsh.log yet (is dsh running under dsh-ctl?)'); return 1; }
   if (l.phone) console.log('phone / other devices : ' + l.phone);
   console.log('this PC               : ' + l.local);
   console.log('After signing in once, open the same address without ?token=; the login lasts across restarts.');
+  if (args.includes('--qr')) {
+    if (l.phone) process.stdout.write('\nScan with the phone camera:\n' + signin.qrAscii(l.phone) + '\n');
+    else console.log('no Tailscale address, so no QR code (the phone could not reach 127.0.0.1)');
+  }
   return 0;
 }
 
@@ -302,7 +294,7 @@ if (require.main === module) (async () => {
     case 'status': process.exit(await cmdStatus(rest.includes('--json'))); break;
     case 'verify': process.exit(cmdVerify()); break;
     case 'logs': process.exit(cmdLogs(rest)); break;
-    case 'link': process.exit(cmdLink()); break;
+    case 'link': process.exit(cmdLink(rest)); break;
     case 'install': process.exit(await cmdInstall()); break;
     case 'uninstall': process.exit(cmdUninstall()); break;
     case 'plugins': process.exit(spawnSync(process.execPath, [path.join(dir, 'dsh-plugins.js'), ...rest], { stdio: 'inherit' }).status || 0); break;
@@ -315,4 +307,4 @@ if (require.main === module) (async () => {
   }
 })();
 
-module.exports = { buildSpecs, signInLinks };
+module.exports = { buildSpecs };
