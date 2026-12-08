@@ -100,14 +100,30 @@ function npmInstall(prefix, version) {
 
 function ctlRun(cmd) { return spawnSync(process.execPath, [ctl, cmd], { stdio: 'inherit' }).status === 0; }
 
-async function healthy() {
-  for (let i = 0; i < 30; i++) {
-    await new Promise((r) => setTimeout(r, 2000));
-    if (spawnSync(process.execPath, [ctl, 'status'], { stdio: 'ignore' }).status === 0) {
-      return spawnSync(process.execPath, [ctl, 'verify'], { stdio: 'inherit' }).status === 0;
+// dsh opens its port well before it can answer the WebSocket handshake (with
+// many plugins that gap is 30-60 s), so a single verify right after the port
+// opens fails with "socket hang up". Wait for the port, then retry verify
+// until it passes or the deadline (DSH_HEALTH_TIMEOUT seconds, default 180).
+async function healthy(timeoutS = parseInt(process.env.DSH_HEALTH_TIMEOUT || '180', 10)) {
+  const deadline = Date.now() + timeoutS * 1000;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  let portsUp = false;
+  let tries = 0;
+  while (Date.now() < deadline) {
+    await sleep(3000);
+    if (!portsUp) {
+      portsUp = spawnSync(process.execPath, [ctl, 'status'], { stdio: 'ignore' }).status === 0;
+      if (!portsUp) continue;
     }
+    tries++;
+    const r = spawnSync(process.execPath, [ctl, 'verify'], { encoding: 'utf8' });
+    if (r.status === 0) { process.stdout.write(r.stdout || ''); return true; }
+    if (tries === 1) console.log('dsh is up; waiting for it to finish loading plugins...');
   }
-  return false;
+  // Show the last verify output so the failure is visible.
+  const r = spawnSync(process.execPath, [ctl, 'verify'], { encoding: 'utf8' });
+  process.stdout.write((r.stdout || '') + (r.stderr || ''));
+  return r.status === 0;
 }
 
 if (require.main === module) (async () => {
