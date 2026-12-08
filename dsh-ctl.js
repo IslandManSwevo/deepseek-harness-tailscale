@@ -130,23 +130,30 @@ async function cmdStatus(json) {
 }
 
 // dsh 0.2.x prints a one-time launch URL (?token=...) that signs a browser
-// in. It changes on every dsh restart. Show it with the tailnet HTTPS host so
-// it can be opened on a phone.
-function phoneLink() {
+// in. It changes on every dsh restart. Show it twice: with the tailnet HTTPS
+// host for phones, and on loopback for this PC (its own browser may not
+// resolve the ts.net name when Tailscale DNS is off here).
+function signInLinks() {
   let text = '';
   try { text = fs.readFileSync(path.join(runDir, 'dsh.log'), 'utf8'); } catch { return null; }
   const all = text.match(/https?:\/\/[^\s'"]+[?&]token=[A-Za-z0-9_\-]+/g);
   if (!all) return null;
-  const u = new URL(all[all.length - 1]);
+  const last = all[all.length - 1];
+  const local = new URL(last);
+  local.protocol = 'http:'; local.host = '127.0.0.1:' + proxyPort;
   const ts = detect.tailscaleIdentity();
-  if (ts) { u.protocol = 'https:'; u.host = ts.host; }
-  return u.toString();
+  let phone = null;
+  if (ts) { const u = new URL(last); u.protocol = 'https:'; u.host = ts.host; phone = u.toString(); }
+  return { phone, local: local.toString() };
 }
 
 function cmdLink() {
-  const l = phoneLink();
-  console.log(l || 'no sign-in link in .run/dsh.log yet (is dsh running under dsh-ctl?)');
-  return l ? 0 : 1;
+  const l = signInLinks();
+  if (!l) { console.log('no sign-in link in .run/dsh.log yet (is dsh running under dsh-ctl?)'); return 1; }
+  if (l.phone) console.log('phone / other devices : ' + l.phone);
+  console.log('this PC               : ' + l.local);
+  console.log('After signing in once, open the same address without ?token=; the login lasts across restarts.');
+  return 0;
 }
 
 function cmdVerify() {
