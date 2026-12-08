@@ -122,7 +122,26 @@ try {
             Copy-Item -Recurse -Force $dshHome $backup
             Write-UpdateLog "backed up $dshHome -> $backup"
         }
-        npm install -g "@deepseek-ai/dsh@$available" 2>&1 | Out-Null
+        # Pin the prefix to the exact dsh home the launcher reads (its shim dir),
+        # so the install lands where start-harness.ps1 will actually load it.
+        # Plain `npm install -g` uses the PATH npm global root (AppData\Roaming\npm)
+        # which the launcher never reads — that silently updates a stale copy.
+        # 2026-08-26: without this pin, auto-update logged success but the running
+        # harness never advanced. Derived from the resolved $bin:
+        #   <prefix>\node_modules\@deepseek-ai\dsh\lib\bin.js  (bin.js is 5 up).
+        $installPrefix = [System.IO.Path]::GetDirectoryName($bin)
+        for ($i = 0; $i -lt 4; $i++) {
+            $parent = [System.IO.Path]::GetDirectoryName($installPrefix)
+            if (-not $parent -or $parent -eq $installPrefix) { break }
+            $installPrefix = $parent
+        }
+        if ($installPrefix -and (Test-Path -LiteralPath $installPrefix)) {
+            Write-UpdateLog "installing with pinned prefix: $installPrefix"
+            npm install -g --prefix "$installPrefix" "@deepseek-ai/dsh@$available" 2>&1 | Out-Null
+        } else {
+            Write-UpdateLog "pinned prefix unavailable, falling back to global: $installPrefix"
+            npm install -g "@deepseek-ai/dsh@$available" 2>&1 | Out-Null
+        }
         if ($LASTEXITCODE -eq 0) {
             Write-UpdateLog "auto-updated to @deepseek-ai/dsh@$available"
         } else {
