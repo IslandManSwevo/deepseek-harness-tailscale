@@ -51,7 +51,23 @@ Day to day:
 .\dsh-ctl logs dsh -n 100   # dsh / proxy / supervisor logs (in .run\)
 .\dsh-ctl upgrade --check   # is a newer dsh out?
 .\dsh-ctl upgrade           # back up, install, sync pins, health check, roll back on failure
+.\dsh-ctl plugins list      # web-profile plugins and whether each is active
+.\dsh-ctl plugins add dsh-mobile dsh-claude-style   # snapshot, install, restart, health check, undo on failure
+.\dsh-ctl plugins disable <name>                    # unmount without uninstalling (enable to undo)
+.\dsh-ctl plugins undo      # restore the last plugin snapshot
+.\dsh-ctl mobile on         # serve the dsh-mobile phone gateway on https://<node>.ts.net:8443 (tailnet only)
+.\dsh-ctl doctor            # everything that can stop a phone connecting, in one report
 ```
+
+### Phone app (dsh-mobile)
+
+[dsh-mobile](https://github.com/saya-ch/dsh-mobile) gives phones a touch layout, a Home Screen app and Web Push. Run it in its **Own reverse proxy** mode behind Tailscale Serve, never its Tailscale **Funnel** option (that is public):
+
+1. `.\dsh-ctl plugins add dsh-mobile`
+2. `.\dsh-ctl mobile on` and copy the values it prints into dsh → **Mobile access → Own reverse proxy** → **Save and start backend**.
+3. Pair the phone from that panel, open the link in Safari, **Share → Add to Home Screen**, then in the Home Screen app turn on **Settings → General → Web push notifications** (iOS 18.4+).
+
+`dsh-ctl install` also sets Sleep to *Never* on mains power (`DSH_KEEP_AWAKE=0` to skip), since a sleeping PC is the usual reason a phone cannot connect.
 
 > The legacy `start-harness.ps1` / `watchdog.ps1` / `check-updates.ps1` scripts still work but are deprecated; `dsh-ctl install` disables their autostart. See the [deployment guide](docs/DEPLOY.md) for the legacy setup.
 

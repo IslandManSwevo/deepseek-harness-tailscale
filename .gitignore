@@ -6,3 +6,6 @@
 *.pid
 .run/
 *.log.*
+
+# Local dsh-ctl choices (phone gateway etc.)
+dsh-ctl.json
