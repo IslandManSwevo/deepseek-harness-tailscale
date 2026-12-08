@@ -315,4 +315,4 @@ if (require.main === module) (async () => {
   }
 })();
 
-module.exports = { buildSpecs, phoneLink };
+module.exports = { buildSpecs, signInLinks };
