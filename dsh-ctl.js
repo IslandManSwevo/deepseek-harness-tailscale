@@ -11,10 +11,14 @@
 //   node dsh-ctl.js install    migrate from the old launcher/watchdog and register ONE logon task
 //   node dsh-ctl.js uninstall  remove the logon task
 //   node dsh-ctl.js upgrade    see dsh-upgrade.js
+//   node dsh-ctl.js plugins    see dsh-plugins.js (list/add/remove/enable/disable/undo)
+//   node dsh-ctl.js mobile [on|off|status]  phone gateway (dsh-mobile) on its own tailnet HTTPS port
+//   node dsh-ctl.js doctor     one report of everything that can stop the phone from connecting
 //
 // Environment (all optional): DSH_NODE, DSH_DSH_BIN, DSH_PROXY_PORT (3080),
 // DSH_WEB_PORT (3081), DSH_TAILSCALE_SERVE ("0" to not manage tailscale serve),
-// DSH_FILES_ROOT, DSH_TRUSTED_HOSTS (comma separated extra hosts).
+// DSH_FILES_ROOT, DSH_TRUSTED_HOSTS (comma separated extra hosts),
+// DSH_KEEP_AWAKE ("0" to leave power settings alone on install).
 'use strict';
 
 const fs = require('fs');
@@ -22,6 +26,7 @@ const path = require('path');
 const { spawn, spawnSync, execFileSync } = require('child_process');
 const { Supervisor, requestStop, pidAlive, readPid } = require('./lib/supervisor.js');
 const detect = require('./lib/detect.js');
+const host = require('./lib/host.js');
 
 const dir = __dirname;
 const runDir = path.join(dir, '.run');
@@ -58,12 +63,7 @@ function buildSpecs(ctx) {
 
 function ensureServe(log) {
   if (process.env.DSH_TAILSCALE_SERVE === '0') return;
-  try {
-    const status = execFileSync('tailscale', ['serve', 'status'], { encoding: 'utf8', timeout: 15000, windowsHide: true });
-    if (new RegExp('(127\\.0\\.0\\.1|localhost):' + proxyPort).test(status)) return;
-    execFileSync('tailscale', ['serve', '--bg', '--https=443', 'http://127.0.0.1:' + proxyPort], { timeout: 30000, windowsHide: true });
-    log('tailscale serve configured -> http://127.0.0.1:' + proxyPort);
-  } catch (e) { log('tailscale serve check failed: ' + String(e.message).split('\n')[0]); }
+  for (const line of host.ensureRoutes(host.desiredRoutes(proxyPort, host.readConfig(dir)))) log(line);
 }
 
 function supervise() {
@@ -186,6 +186,9 @@ async function cmdInstall() {
     if (pid) { console.log('stopping process ' + pid + ' on port ' + p); spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore' }); }
   }
   await new Promise((r) => setTimeout(r, 1500));
+  if (process.env.DSH_KEEP_AWAKE !== '0') {
+    console.log(host.keepAwakeOnAc() ? 'sleep and hibernate on mains power: never (screen can still turn off)' : 'could not change power settings; set Sleep to Never on mains power yourself');
+  }
   const tr = '"' + process.execPath + '" "' + __filename + '" start';
   const r = spawnSync('schtasks', ['/Create', '/TN', TASK_NAME, '/TR', tr, '/SC', 'ONLOGON', '/RL', 'LIMITED', '/F'], { encoding: 'utf8' });
   console.log(r.status === 0 ? "registered logon task '" + TASK_NAME + "'" : 'could not register logon task: ' + (r.stdout || r.stderr));
@@ -196,6 +199,90 @@ function cmdUninstall() {
   const r = spawnSync('schtasks', ['/Delete', '/TN', TASK_NAME, '/F'], { encoding: 'utf8' });
   console.log(r.status === 0 ? 'logon task removed' : 'no logon task to remove');
   return 0;
+}
+
+// Phone gateway. dsh-mobile runs its own HTTPS-less backend on loopback
+// ("own reverse proxy" mode); Tailscale Serve gives it a real certificate on a
+// second port, tailnet only. Never Tailscale Funnel, which is public.
+function cmdMobile(args) {
+  const cfg = host.readConfig(dir);
+  const m = Object.assign({ https: 8443, backend: 3444 }, cfg.mobile);
+  const action = args[0] || 'status';
+  const pi = args.indexOf('--port'); if (pi >= 0) m.backend = parseInt(args[pi + 1], 10) || m.backend;
+  const hi = args.indexOf('--https'); if (hi >= 0) m.https = parseInt(args[hi + 1], 10) || m.https;
+  const ts = detect.tailscaleIdentity();
+  const origin = ts ? 'https://' + ts.host + ':' + m.https : '(tailscale not connected)';
+  if (action === 'on') {
+    m.enabled = true; cfg.mobile = m; host.writeConfig(dir, cfg);
+    for (const line of host.ensureRoutes(host.desiredRoutes(proxyPort, cfg))) console.log(line);
+    console.log('phone gateway route on: ' + origin + ' -> http://127.0.0.1:' + m.backend);
+    console.log('');
+    console.log('In dsh on this PC: Mobile access -> Own reverse proxy, then enter');
+    console.log('  Public HTTPS origin : ' + origin);
+    console.log('  Listen IP           : 127.0.0.1');
+    console.log('  Backend port        : ' + m.backend);
+    console.log('  Allowed proxy CIDRs : 127.0.0.1/32');
+    console.log('and select "Save and start backend". Do not use its Tailscale Funnel option.');
+    return 0;
+  }
+  if (action === 'off') {
+    m.enabled = false; cfg.mobile = m; host.writeConfig(dir, cfg);
+    console.log(host.removeRoute(m.https) ? 'removed tailscale serve :' + m.https : 'no tailscale serve route on :' + m.https);
+    return 0;
+  }
+  const status = host.serveStatus();
+  const missing = status ? host.missingRoutes(status, [{ https: m.https, target: m.backend }]) : null;
+  console.log('phone gateway : ' + (m.enabled ? 'on' : 'off'));
+  console.log('route         : ' + origin + ' -> 127.0.0.1:' + m.backend + (missing == null ? ' (serve status unavailable)' : missing.length ? ' (NOT served)' : ' (served)'));
+  return 0;
+}
+
+async function cmdDoctor() {
+  const rows = [];
+  const add = (name, ok, detail) => rows.push({ name, ok, detail });
+  const node = detect.resolveNode();
+  let major = 0; try { major = parseInt(execFileSync(node, ['-p', 'process.versions.node.split(".")[0]'], { encoding: 'utf8' }), 10); } catch {}
+  add('node >= 24', major >= 24, node + ' (v' + (major || '?') + ')');
+  const bin = detect.resolveDshBin(node);
+  add('dsh installed', !!bin, bin ? 'v' + detect.dshVersion(bin) : 'not found');
+  add('supervisor', !!isRunning(), isRunning() ? 'pid ' + isRunning() : 'not running: dsh-ctl start');
+  add('dsh port ' + webPort, await detect.portOpen(webPort), '');
+  add('proxy port ' + proxyPort, await detect.portOpen(proxyPort), '');
+  const ts = detect.tailscaleIdentity();
+  add('tailscale', !!ts, ts ? ts.host : 'not connected');
+  const cfg = host.readConfig(dir);
+  const routes = host.desiredRoutes(proxyPort, cfg);
+  const status = host.serveStatus();
+  if (!status) add('tailscale serve', false, 'status unavailable');
+  else for (const r of routes) {
+    const miss = host.missingRoutes(status, [r]).length > 0;
+    add('serve :' + r.https + ' -> ' + r.target, !miss, miss ? 'missing: the supervisor re-adds it within 15 s, or run dsh-ctl restart' : '');
+  }
+  if (cfg.mobile && cfg.mobile.enabled) add('phone gateway backend :' + cfg.mobile.backend, await detect.portOpen(cfg.mobile.backend), 'dsh-mobile "Own reverse proxy" backend');
+  if (bin) {
+    try {
+      const pkg = JSON.parse(fs.readFileSync(require('./dsh-upgrade.js').profilePkg, 'utf8'));
+      const dshPkg = JSON.parse(fs.readFileSync(path.join(path.dirname(path.dirname(bin)), 'package.json'), 'utf8'));
+      const { changes } = require('./lib/pins.js').syncOverrides((pkg.pnpm && pkg.pnpm.overrides) || {}, dshPkg, dshPkg.version);
+      add('profile pins match dsh', changes.length === 0, changes.join('; ') || '');
+      const broken = require('./lib/plugins.js').listPlugins(pkg).filter((p) => p.missing).map((p) => p.name);
+      add('mounted plugins installed', broken.length === 0, broken.join(', '));
+    } catch (e) { add('web profile', false, String(e.message).split('\n')[0]); }
+  }
+  if (detect.isWin) {
+    const s = host.acSleepSeconds();
+    add('PC stays awake on mains power', s === 0, s == null ? 'unknown' : s === 0 ? '' : 'sleeps after ' + Math.round(s / 60) + ' min: run dsh-ctl install or set Sleep to Never');
+    const legacy = spawnSync('schtasks', ['/Query', '/TN', 'DeepSeek Harness'], { stdio: 'ignore' }).status === 0;
+    add('no legacy launcher task', !legacy, legacy ? 'run dsh-ctl install' : '');
+  }
+  if (isRunning() && await detect.portOpen(proxyPort)) {
+    const env = Object.assign({}, process.env, { PROXY_HOST: '127.0.0.1', PROXY_PORT: String(proxyPort) });
+    if (ts) env.VERIFY_ORIGIN = 'https://' + ts.host;
+    add('websocket handshakes (phone path)', spawnSync(process.execPath, [path.join(dir, 'verify.js')], { stdio: 'ignore', env }).status === 0, 'details: dsh-ctl verify');
+  }
+  const w = Math.max(...rows.map((r) => r.name.length));
+  for (const r of rows) console.log((r.ok ? ' ok   ' : ' FAIL ') + r.name.padEnd(w) + (r.detail ? '  ' + r.detail : ''));
+  return rows.every((r) => r.ok) ? 0 : 1;
 }
 
 if (require.main === module) (async () => {
@@ -211,9 +298,12 @@ if (require.main === module) (async () => {
     case 'link': process.exit(cmdLink()); break;
     case 'install': process.exit(await cmdInstall()); break;
     case 'uninstall': process.exit(cmdUninstall()); break;
+    case 'plugins': process.exit(spawnSync(process.execPath, [path.join(dir, 'dsh-plugins.js'), ...rest], { stdio: 'inherit' }).status || 0); break;
+    case 'mobile': process.exit(cmdMobile(rest)); break;
+    case 'doctor': process.exit(await cmdDoctor()); break;
     case 'upgrade': process.exit(spawnSync(process.execPath, [path.join(dir, 'dsh-upgrade.js'), ...rest], { stdio: 'inherit' }).status || 0); break;
     default:
-      console.log('usage: node dsh-ctl.js <start|stop|restart|status|link|verify|logs|install|uninstall|upgrade>');
+      console.log('usage: node dsh-ctl.js <start|stop|restart|status|link|verify|logs|plugins|mobile|doctor|install|uninstall|upgrade>');
       process.exit(cmd ? 1 : 0);
   }
 })();

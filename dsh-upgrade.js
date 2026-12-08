@@ -156,4 +156,4 @@ if (require.main === module) (async () => {
   process.exit(1);
 })();
 
-module.exports = { prefixOf, copyConfig };
+module.exports = { prefixOf, copyConfig, syncPins, healthy, profilePkg };
