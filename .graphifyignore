@@ -1,0 +1,3 @@
+# Keep graphify focused on the harness code
+.claude/
+graphify-out/

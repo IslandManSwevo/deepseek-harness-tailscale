@@ -9,3 +9,6 @@
 
 # Local dsh-ctl choices (phone gateway etc.)
 dsh-ctl.json
+
+# graphify code graph: rebuilt locally (SessionStart hook / git hooks), never committed
+graphify-out/
