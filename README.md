@@ -63,6 +63,8 @@ Day to day:
 .\dsh-ctl doctor            # everything that can stop a phone connecting, in one report
 ```
 
+For a point-and-click Windows launcher, double-click `dsh-launcher.ps1` in the repo or use the **dsh Launcher** desktop shortcut. It shows supervisor, dsh, proxy, and Tailscale status; **Start dsh** starts the service and opens its fresh sign-in link, **Sign in / Open** refreshes and opens the current local tokenized link, **Copy** copies that link, and **Phone QR** shows a scannable Tailscale sign-in QR code. Treat both links and the QR as passwords.
+
 ### Phone app (dsh-mobile)
 
 [dsh-mobile](https://github.com/saya-ch/dsh-mobile) gives phones a touch layout, a Home Screen app and Web Push. Run it in its **Own reverse proxy** mode behind Tailscale Serve, never its Tailscale **Funnel** option (that is public):
