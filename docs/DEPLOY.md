@@ -14,10 +14,22 @@ This is the full technical guide for [deepseek-harness-tailscale](../README.md):
 
 The HTTPS endpoint is served by Tailscale Serve with a Let's Encrypt certificate (tailnet-only). The MagicDNS name may not resolve on the host PC itself if its local resolver isn't Tailscale's — it resolves on Tailscale devices using MagicDNS (e.g. a phone). Use `<tailscale-ip>` for the plain-HTTP fallback.
 
+The current `dsh-ctl` setup requires signing in once per browser with the link from `dsh-ctl link`. The browser's sign-in cookie remains valid across dsh restarts. A signed-in browser can open `/__status` to retrieve the latest sign-in link and QR code for another device. Do not make the proxy redirect unauthenticated requests to the latest token URL: the token is a bearer credential, and doing so would grant sign-in to every device allowed to reach the proxy.
+
 Requirements to connect:
 - The connecting device must have Tailscale running and be logged into the same tailnet.
 - Phones need the Tailscale app installed and the VPN enabled.
-- No login needed on the harness itself; it is bound to loopback and trusted hosts are pre-configured.
+- The dsh sign-in link is needed for each new browser; the browser-trust fence is not a substitute for authentication.
+
+## Current `dsh-ctl` deployment
+
+The README's `dsh-ctl install` is the recommended setup. Its supervisor restarts dsh and the proxy with backoff if either process exits, and reasserts the `tailscale serve --bg` route if it is missing. Tailscale Serve keeps the same HTTPS URL across restarts; dsh's sign-in cookie keeps an already signed-in browser working when its one-time token changes.
+
+`dsh-ctl install` creates a user-logon task. To start before the user signs in, configure a Task Scheduler task with an **At startup** trigger, the same Windows user account, and **Run whether user is logged on or not**. Windows requires stored credentials for that mode. Avoid `SYSTEM`: it uses a different profile and may not have access to the user's `~/.dsh` data. The supervisor already restarts its dsh and proxy children; Task Scheduler is responsible for starting the supervisor after a machine boot.
+
+Use `dsh-ctl link` to sign in a new browser, or `/__status` from a signed-in browser to display the latest link and QR code. Keep access restricted with Tailscale ACLs on shared tailnets; anyone permitted to reach the harness is able to use its remote execution features after signing in.
+
+The remaining sections describe the legacy `start-harness.ps1` deployment.
 
 ## Deployment steps
 

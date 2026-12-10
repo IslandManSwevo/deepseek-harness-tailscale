@@ -43,6 +43,8 @@ This project fixes all three, for real.
    This removes the old launcher/watchdog autostart entries (if any), stops their processes, registers **one** logon task (`DSH Control`), and starts everything.
 5. On each phone/tablet, turn on **Use Tailscale DNS** in the Tailscale app (otherwise the `ts.net` name "cannot be reached"), then open the link from `.\dsh-ctl link` once to sign in. After that, `https://<node-name>.<tailnet-name>.ts.net` just works.
 
+The sign-in cookie survives dsh restarts, so a saved bookmark continues to work after a crash or reboot. To sign in a new browser, run `.\dsh-ctl link`; a signed-in browser can also open `/__status` for the current link and QR code. The link contains a bearer token: the proxy does not publish it by redirecting unauthenticated requests, because that would let every device allowed to reach the proxy bypass dsh's sign-in.
+
 Day to day:
 
 ```powershell
@@ -70,6 +72,8 @@ Day to day:
 3. Pair the phone from that panel, open the link in Safari, **Share → Add to Home Screen**, then in the Home Screen app turn on **Settings → General → Web push notifications** (iOS 18.4+).
 
 `dsh-ctl install` also sets Sleep to *Never* on mains power (`DSH_KEEP_AWAKE=0` to skip), since a sleeping PC is the usual reason a phone cannot connect.
+
+The supervisor automatically restarts dsh and the proxy if either child exits, and restores the `tailscale serve --bg` route if it is missing. The installed scheduled task starts at user logon; if the host must serve while sitting at the Windows sign-in screen, configure a separate Task Scheduler startup task to run as the same Windows user with **Run whether user is logged on or not**. That mode requires Windows to store the account credentials. Do not run it as `SYSTEM`, which would use a different user profile and may not see the intended `~/.dsh` data.
 
 > The legacy `start-harness.ps1` / `watchdog.ps1` / `check-updates.ps1` scripts still work but are deprecated; `dsh-ctl install` disables their autostart. See the [deployment guide](docs/DEPLOY.md) for the legacy setup.
 
